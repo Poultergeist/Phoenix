@@ -1,9 +1,9 @@
-//! Скрапер winget.
+//! winget scanner.
 //!
-//! `winget export` дає JSON (schema 2.0) із точними `PackageIdentifier` — це
-//! найкраще джерело **портативних** id для плану перенесення. Експортуються лише
-//! пакети, які winget вміє знайти у своїх джерелах; решту (напр. Telegram з
-//! власного інсталятора) підхопить скрапер реєстру.
+//! `winget export` produces JSON (schema 2.0) with exact `PackageIdentifier`s —
+//! the best source of **portable** ids for the transfer plan. Only packages
+//! winget can find in its sources are exported; the rest (e.g. Telegram from
+//! its own installer) are picked up by the registry scanner.
 
 use crate::core::model::{RawApp, Source};
 use crate::core::scanners::Scanner;
@@ -62,19 +62,19 @@ impl Scanner for WingetScanner {
             .output()
             .await?;
 
-        // winget повертає не-нуль навіть коли частина пакетів "not available
-        // from any source" — файл при цьому валідний, тож не падаємо одразу.
+        // winget returns non-zero even when some packages are "not available
+        // from any source" — the file is still valid, so don't fail outright.
         if !output.status.success() {
             tracing::warn!(
                 code = ?output.status.code(),
-                "winget export returned non-zero (часто нормально: є пакети поза джерелами)"
+                "winget export returned non-zero (often fine: some packages are out of sources)"
             );
         }
 
-        let bytes = tokio::fs::read(&path).await.map_err(|e| {
-            anyhow::anyhow!("не вдалося прочитати експорт winget ({path_str}): {e}")
-        })?;
-        let _ = tokio::fs::remove_file(&path).await; // прибрати тимчасовий файл
+        let bytes = tokio::fs::read(&path)
+            .await
+            .map_err(|e| anyhow::anyhow!("failed to read winget export ({path_str}): {e}"))?;
+        let _ = tokio::fs::remove_file(&path).await; // clean up the temp file
 
         let text = strip_bom(&bytes);
         let export: Export = serde_json::from_str(text)?;
@@ -98,7 +98,7 @@ impl Scanner for WingetScanner {
     }
 }
 
-/// winget пише "Unknown" замість версії, коли її не вдалось визначити.
+/// winget writes "Unknown" instead of a version when it can't determine one.
 fn normalize_version(v: Option<String>) -> Option<String> {
     v.filter(|s| !s.trim().is_empty() && !s.eq_ignore_ascii_case("unknown"))
 }
@@ -108,7 +108,7 @@ fn strip_bom(bytes: &[u8]) -> &str {
     s.strip_prefix('\u{feff}').unwrap_or(s)
 }
 
-/// Чи є виконуваний файл у PATH (через `where` на Windows).
+/// Whether an executable exists in PATH (via `where` on Windows).
 pub(crate) async fn tool_exists(name: &str) -> bool {
     #[cfg(windows)]
     {
@@ -130,23 +130,23 @@ pub(crate) async fn tool_exists(name: &str) -> bool {
 mod tests {
     use super::*;
 
-    /// Запуск: `cargo test scans_winget_export -- --nocapture`.
+    /// Run: `cargo test scans_winget_export -- --nocapture`.
     #[tokio::test]
     async fn scans_winget_export() {
         let s = WingetScanner;
         if !s.is_available().await {
-            eprintln!("winget недоступний — тест пропущено");
+            eprintln!("winget unavailable — test skipped");
             return;
         }
         let apps = s.scan().await.expect("winget scan should succeed");
-        println!("\n== winget: {} пакетів ==", apps.len());
+        println!("\n== winget: {} packages ==", apps.len());
         for a in apps.iter().take(15) {
             println!(
                 "- {} {}",
                 a.source_id.as_deref().unwrap_or("?"),
-                a.version.as_deref().unwrap_or("(версія невідома)")
+                a.version.as_deref().unwrap_or("(version unknown)")
             );
         }
-        assert!(!apps.is_empty(), "очікували хоча б один winget-пакет");
+        assert!(!apps.is_empty(), "expected at least one winget package");
     }
 }

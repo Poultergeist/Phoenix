@@ -1,7 +1,8 @@
 name: Release
 
-# Збірка релізу Phoenix під Windows і публікація в GitHub Releases.
-# Тригер: пуш тега v* або ручний запуск. Версію беремо з src-tauri/tauri.conf.json.
+# Build the Phoenix Windows release and publish it to GitHub Releases.
+# Triggered by pushing a v* tag or manually. The version comes from
+# src-tauri/tauri.conf.json.
 
 on:
   push:
@@ -17,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Версія з tauri.conf.json
+      - name: Read version from tauri.conf.json
         id: ver
         shell: bash
         run: echo "version=$(node -p "require('./src-tauri/tauri.conf.json').version")" >> "$GITHUB_OUTPUT"
@@ -38,10 +39,10 @@ jobs:
         with:
           workspaces: src-tauri
 
-      - name: Залежності фронту
+      - name: Install frontend dependencies
         run: pnpm install
 
-      - name: Збірка + реліз (інсталятори)
+      - name: Build and release (installers)
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -49,14 +50,14 @@ jobs:
           tagName: v${{ steps.ver.outputs.version }}
           releaseName: Phoenix v${{ steps.ver.outputs.version }}
           releaseBody: |
-            Автоматична збірка Phoenix v${{ steps.ver.outputs.version }} (Windows x64).
+            Automated Phoenix v${{ steps.ver.outputs.version }} build (Windows x64).
 
-            - **phoenix.exe** — портативний (без встановлення, потребує WebView2, який є на Win10/11)
-            - **\*-setup.exe** / **\*.msi** — класичні інсталятори
+            - **phoenix.exe** — portable, no install required (needs WebView2, present on Win10/11)
+            - **\*-setup.exe** / **\*.msi** — classic installers
           releaseDraft: false
           prerelease: false
 
-      - name: Викласти портативний exe
+      - name: Upload portable exe
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

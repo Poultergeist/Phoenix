@@ -1,24 +1,24 @@
-//! Контейнер плану `.phx`.
+//! `.phx` plan container.
 //!
-//! zip-архів із версіонованим маніфестом — розширюваний формат (як `.docx`).
+//! A zip archive with a versioned manifest — an extensible format (like `.docx`).
 //!
 //! ```text
 //! plan.phx (zip)
-//! ├── manifest.json   ЗАВЖДИ відкритий: метадані, integrity, прапорці
-//! │                   signed/encrypted + параметри KDF
-//! └── plan.json        вміст (відкритий)         — якщо без пароля
-//!     plan.bin         вміст (AES-256-GCM)       — якщо з паролем
+//! ├── manifest.json   ALWAYS cleartext: metadata, integrity, signed/encrypted
+//! │                   flags + KDF parameters
+//! └── plan.json        payload (cleartext)       — if no password
+//!     plan.bin         payload (AES-256-GCM)     — if password set
 //! ```
 //!
-//! Ключова ідея: `manifest.json` НЕ шифрується. Тому Phoenix завжди може
-//! прочитати «я під паролем» (`encrypted: true`) ще ДО розшифрування і
-//! запросити пароль у користувача. Шифрується лише payload.
+//! Key idea: `manifest.json` is NOT encrypted. So Phoenix can always read
+//! "I'm password-protected" (`encrypted: true`) BEFORE decrypting and prompt
+//! the user for a password. Only the payload is encrypted.
 //!
-//! Крипто:
-//! - **integrity**: blake3 від *відкритого* plan (перевіряється після розшифрування).
-//! - **encryption**: AES-256-GCM, ключ — Argon2id(пароль, salt). salt/nonce/кост
-//!   лежать у відкритому маніфесті (вони не секретні).
-//! - **signing**: ed25519 — зарезервовано (прапорець `signed`), наступний крок.
+//! Crypto:
+//! - **integrity**: blake3 of the *plaintext* plan (checked after decryption).
+//! - **encryption**: AES-256-GCM, key = Argon2id(password, salt). salt/nonce/cost
+//!   live in the cleartext manifest (they aren't secret).
+//! - **signing**: ed25519 over the plaintext plan; public key + signature in the manifest.
 
 use crate::core::model::App;
 use anyhow::{anyhow, Context};
@@ -52,7 +52,7 @@ pub struct Manifest {
     pub signature: Option<SignatureInfo>,
 }
 
-/// Підпис ed25519 над *відкритим* планом.
+/// ed25519 signature over the *plaintext* plan.
 #[derive(Serialize, Deserialize)]
 pub struct SignatureInfo {
     pub algorithm: String,  // "ed25519"
@@ -63,11 +63,11 @@ pub struct SignatureInfo {
 #[derive(Serialize, Deserialize)]
 pub struct Integrity {
     pub algorithm: String,
-    /// Хеш *відкритого* plan.
+    /// Hash of the *plaintext* plan.
     pub plan_hash: String,
 }
 
-/// Відкриті (несекретні) параметри шифрування — щоб відтворити ключ із пароля.
+/// Cleartext (non-secret) encryption parameters — to re-derive the key from the password.
 #[derive(Serialize, Deserialize)]
 pub struct Encryption {
     pub algorithm: String, // "aes-256-gcm"
@@ -84,7 +84,7 @@ struct Plan {
     apps: Vec<App>,
 }
 
-/// Результат завантаження — для UI.
+/// Load result — for the UI.
 #[derive(Serialize)]
 pub struct PlanInfo {
     pub apps: Vec<App>,
@@ -92,21 +92,21 @@ pub struct PlanInfo {
     pub app_count: usize,
     pub integrity_ok: bool,
     pub signed: bool,
-    /// Чи зійшовся підпис (лише коли signed).
+    /// Whether the signature verified (only when signed).
     pub signature_ok: bool,
-    /// Хто підписав: "ви" або короткий fingerprint чужого ключа.
+    /// Who signed: "ви" (you) or a short fingerprint of a foreign key.
     pub signer: Option<String>,
     pub encrypted: bool,
-    /// `true`, коли файл під паролем, а пароль не надано — фронт має запитати.
+    /// `true` when the file is password-protected but no password was given — the UI must ask.
     pub needs_password: bool,
 }
 
-/// Зберегти план. `password = Some(..)` → шифрування; `sign = true` → підпис.
+/// Save a plan. `password = Some(..)` → encryption; `sign = true` → signing.
 pub fn save(path: &Path, apps: &[App], password: Option<&str>, sign: bool) -> anyhow::Result<()> {
     let plan_bytes = serde_json::to_vec_pretty(&Plan { apps: apps.to_vec() })?;
     let plan_hash = blake3::hash(&plan_bytes).to_hex().to_string();
 
-    // підпис — над *відкритим* планом, до шифрування
+    // signature — over the *plaintext* plan, before encryption
     let signature = if sign {
         let (sig, pubkey) = crate::core::sign::sign(&plan_bytes)?;
         Some(SignatureInfo {
@@ -156,8 +156,8 @@ pub fn save(path: &Path, apps: &[App], password: Option<&str>, sign: bool) -> an
     Ok(())
 }
 
-/// Завантажити план. Якщо файл під паролем, а `password` не надано —
-/// повертає `PlanInfo { needs_password: true, .. }` без вмісту.
+/// Load a plan. If the file is password-protected and no `password` is given,
+/// returns `PlanInfo { needs_password: true, .. }` without contents.
 pub fn load(path: &Path, password: Option<&str>) -> anyhow::Result<PlanInfo> {
     let file = std::fs::File::open(path)
         .with_context(|| format!("не вдалося відкрити {}", path.display()))?;
@@ -172,7 +172,7 @@ pub fn load(path: &Path, password: Option<&str>) -> anyhow::Result<PlanInfo> {
         serde_json::from_str(&s).context("пошкоджений manifest.json")?
     };
 
-    // Під паролем, але пароля нема — сигналимо фронту запросити пароль.
+    // Password-protected but no password — signal the UI to prompt.
     if manifest.encrypted && password.is_none() {
         let signer = manifest
             .signature
@@ -215,7 +215,7 @@ pub fn load(path: &Path, password: Option<&str>) -> anyhow::Result<PlanInfo> {
 
     let plan: Plan = serde_json::from_slice(&plan_bytes).context("пошкоджений plan")?;
 
-    // перевірка підпису над відкритим планом
+    // verify the signature over the plaintext plan
     let (signature_ok, signer) = match (manifest.signed, &manifest.signature) {
         (true, Some(s)) => (
             crate::core::sign::verify(&plan_bytes, &s.signature, &s.public_key),
@@ -237,7 +237,7 @@ pub fn load(path: &Path, password: Option<&str>) -> anyhow::Result<PlanInfo> {
     })
 }
 
-/// "ви", якщо публічний ключ збігається з нашим, інакше короткий fingerprint.
+/// "ви" (you) if the public key matches ours, otherwise a short fingerprint.
 fn signer_label(public_key: &str) -> String {
     if crate::core::sign::existing_public_key_b64().as_deref() == Some(public_key) {
         "ви".to_string()
@@ -256,7 +256,7 @@ fn encrypt(plaintext: &[u8], password: &str) -> anyhow::Result<(Vec<u8>, Encrypt
     rand::rngs::OsRng.fill_bytes(&mut salt);
     rand::rngs::OsRng.fill_bytes(&mut nonce);
 
-    let (m, t, p) = (19_456u32, 2u32, 1u32); // ~19 MiB, 2 ітерації
+    let (m, t, p) = (19_456u32, 2u32, 1u32); // ~19 MiB, 2 iterations
     let key = derive_key(password, &salt, m, t, p)?;
 
     let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key));
@@ -294,12 +294,12 @@ fn decrypt(ciphertext: &[u8], password: &str, enc: &Encryption) -> anyhow::Resul
 
 fn derive_key(password: &str, salt: &[u8], m: u32, t: u32, p: u32) -> anyhow::Result<[u8; 32]> {
     let params = argon2::Params::new(m, t, p, Some(32))
-        .map_err(|e| anyhow!("параметри argon2: {e}"))?;
+        .map_err(|e| anyhow!("argon2 params: {e}"))?;
     let argon2 = argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
     let mut key = [0u8; 32];
     argon2
         .hash_password_into(password.as_bytes(), salt, &mut key)
-        .map_err(|e| anyhow!("деривація ключа: {e}"))?;
+        .map_err(|e| anyhow!("key derivation: {e}"))?;
     Ok(key)
 }
 
@@ -347,17 +347,17 @@ mod tests {
         let path = tmp("enc");
         save(&path, &sample(), Some("hunter2"), false).unwrap();
 
-        // без пароля — лише сигнал, без вмісту
+        // no password — only the signal, no contents
         let probe = load(&path, None).unwrap();
         assert!(probe.encrypted && probe.needs_password);
         assert!(probe.apps.is_empty());
 
-        // правильний пароль — вміст + integrity
+        // correct password — contents + integrity
         let ok = load(&path, Some("hunter2")).unwrap();
         assert!(ok.integrity_ok && ok.encrypted && !ok.needs_password);
         assert_eq!(ok.apps[0].winget_id.as_deref(), Some("Git.Git"));
 
-        // невірний пароль — помилка
+        // wrong password — error
         assert!(load(&path, Some("wrong")).is_err());
 
         let _ = std::fs::remove_file(&path);

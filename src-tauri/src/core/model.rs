@@ -1,60 +1,60 @@
-//! Дані про програми.
+//! Application data.
 //!
-//! Два рівні навмисно розділені:
-//! - [`RawApp`] — сирий вихід окремого скрапера. Прив'язаний до конкретної
-//!   машини (шляхи встановлення, GUID-и реєстру). Не годиться для переносу.
-//! - [`App`] — дедупнутий, машинно-НЕзалежний запис для плану `.phoenix`.
-//!   Тримається на портативних ідентифікаторах (winget/choco id), щоб план
-//!   можна було розгорнути на іншому компі.
+//! Two levels are intentionally kept separate:
+//! - [`RawApp`] — raw output of a single scanner. Tied to a specific machine
+//!   (install paths, registry GUIDs). Not suitable for transfer.
+//! - [`App`] — deduplicated, machine-INDEPENDENT record for the `.phx` plan.
+//!   Built on portable identifiers (winget/choco id) so the plan can be
+//!   deployed on another machine.
 
 use serde::{Deserialize, Serialize};
 
-/// Джерело, з якого знайдено програму.
+/// Source a program was discovered from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Source {
-    /// Гілки `...\Uninstall` у реєстрі.
+    /// `...\Uninstall` registry keys.
     Registry,
     Winget,
     Choco,
     Scoop,
     /// UWP / Microsoft Store.
     Uwp,
-    /// Steam (встановлюється самим клієнтом за AppID).
+    /// Steam (installed by the client itself, by AppID).
     Steam,
 }
 
-/// Сирий запис від одного скрапера (специфіка конкретної машини).
+/// Raw record from a single scanner (specific to this machine).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RawApp {
     pub name: String,
     pub version: Option<String>,
     pub publisher: Option<String>,
     pub source: Source,
-    /// Ідентифікатор у термінах джерела: winget id, choco id або
-    /// ключ реєстру. Саме він робить запис придатним для перевстановлення.
+    /// Identifier in the source's terms: winget id, choco id, or a registry
+    /// key. This is what makes the record reinstallable.
     pub source_id: Option<String>,
-    /// Шлях встановлення — машинно-специфічний, у план НЕ потрапляє.
+    /// Install path — machine-specific, NOT included in the plan.
     pub install_location: Option<String>,
-    /// `true` для системних компонентів (VC++ Redist, оновлення, драйвери),
-    /// які перевстановлювати окремо не треба. Скрапер лише позначає —
-    /// рішення фільтрувати приймає рівень вище / користувач.
+    /// `true` for system components (VC++ Redist, updates, drivers) that should
+    /// not be reinstalled separately. The scanner only flags them — the
+    /// decision to filter is taken higher up / by the user.
     pub is_system_component: bool,
 }
 
-/// Машинно-незалежний запис для плану перенесення.
+/// Machine-independent record for the transfer plan.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct App {
     pub name: String,
     pub publisher: Option<String>,
     pub version: Option<String>,
-    /// Портативні ID для перевстановлення на будь-якому компі.
+    /// Portable IDs for reinstalling on any machine.
     pub winget_id: Option<String>,
     pub choco_id: Option<String>,
-    /// Steam AppID — для `steam://install/<id>`.
+    /// Steam AppID — for `steam://install/<id>`.
     pub steam_app_id: Option<String>,
-    /// Де саме цю прогу було видно під час скану (для діагностики).
+    /// Where this program was seen during the scan (for diagnostics).
     pub sources: Vec<Source>,
-    /// Системний компонент/рантайм — true, якщо хоч одне джерело так вважає.
+    /// System component/runtime — true if any source considers it so.
     pub is_system_component: bool,
 }

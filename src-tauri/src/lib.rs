@@ -5,13 +5,13 @@ use core::plan::PlanInfo;
 use std::path::Path;
 use tauri::{Emitter, Manager};
 
-/// Зібрати інвентар встановлених програм з усіх доступних джерел (зведений).
+/// Collect the inventory of installed programs from all available sources (merged).
 #[tauri::command]
 async fn scan_installed() -> Result<Vec<App>, String> {
     Ok(core::scan_installed().await)
 }
 
-/// Зберегти вибрані у `.phx`. `password = Some(..)` → шифрування; `sign` → підпис.
+/// Save the selection to `.phx`. `password = Some(..)` → encryption; `sign` → signing.
 #[tauri::command]
 async fn save_plan(
     path: String,
@@ -22,13 +22,13 @@ async fn save_plan(
     core::plan::save(Path::new(&path), &apps, password.as_deref(), sign).map_err(|e| e.to_string())
 }
 
-/// Завантажити `.phx` план. Якщо під паролем без пароля — повертає `needs_password`.
+/// Load a `.phx` plan. If password-protected without a password — returns `needs_password`.
 #[tauri::command]
 async fn load_plan(path: String, password: Option<String>) -> Result<PlanInfo, String> {
     core::plan::load(Path::new(&path), password.as_deref()).map_err(|e| e.to_string())
 }
 
-/// Шлях до `.phx`, з яким застосунок запущено (подвійний клік по файлу).
+/// Path to the `.phx` the app was launched with (double-click on the file).
 #[tauri::command]
 fn get_launch_file() -> Option<String> {
     first_phx(std::env::args().skip(1))
@@ -38,11 +38,11 @@ fn get_launch_file() -> Option<String> {
 struct InstallProgress {
     key: String,
     name: String,
-    status: String, // "installing" | "ok" | "failed" | "skipped"
+    status: String, // "installing" | "ok" | "queued" | "failed" | "skipped"
     detail: String,
 }
 
-/// Ключ програми — має збігатися з keyOf() на фронті.
+/// Program key — must match keyOf() on the frontend.
 fn app_key(a: &App) -> String {
     format!(
         "{}|{}|{}",
@@ -55,20 +55,20 @@ fn app_key(a: &App) -> String {
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-/// Керування поточним перевстановленням (скасувати все / пропустити поточну).
+/// Control for the current reinstall (cancel all / skip current).
 #[derive(Default)]
 struct InstallControl {
     cancel: AtomicBool,
     skip: AtomicBool,
 }
 
-/// Скасувати всю чергу перевстановлення.
+/// Cancel the whole reinstall queue.
 #[tauri::command]
 fn reinstall_cancel(app: tauri::AppHandle) {
     app.state::<Arc<InstallControl>>().cancel.store(true, Ordering::SeqCst);
 }
 
-/// Пропустити поточну програму (напр. Steam завис на діалозі без ліцензії).
+/// Skip the current program (e.g. Steam stuck on a no-license dialog).
 #[tauri::command]
 fn reinstall_skip(app: tauri::AppHandle) {
     app.state::<Arc<InstallControl>>().skip.store(true, Ordering::SeqCst);
@@ -81,13 +81,13 @@ enum Wait {
     Timeout,
 }
 
-/// Перевстановити вибрані програми. Прогрес стрімиться подіями
-/// `install-progress`. `dry_run = true` лише показує команди, нічого не ставить.
+/// Reinstall the selected programs. Progress is streamed via `install-progress`
+/// events. `dry_run = true` only shows commands, installs nothing.
 ///
-/// Послідовність: спершу winget/choco (блокуючі, реальний ok/fail), потім
-/// Steam-ігри — по одній, із очікуванням підтвердження в клієнті. Користувач
-/// може пропустити поточну (reinstall_skip) або зупинити все (reinstall_cancel)
-/// — щоб гра без ліцензії не блокувала чергу.
+/// Order: winget/choco first (blocking, real ok/fail), then Steam games — one by
+/// one, waiting for the client to accept. The user can skip the current one
+/// (reinstall_skip) or stop everything (reinstall_cancel) so a no-license game
+/// doesn't block the queue.
 #[tauri::command]
 async fn reinstall(app: tauri::AppHandle, apps: Vec<App>, dry_run: bool) -> Result<(), String> {
     let ctrl = app.state::<Arc<InstallControl>>().inner().clone();
@@ -106,7 +106,7 @@ async fn reinstall(app: tauri::AppHandle, apps: Vec<App>, dry_run: bool) -> Resu
         );
     };
 
-    // Steam-only — окремою фазою; решта — блокуючі менеджери.
+    // Steam-only goes in a separate phase; the rest are blocking package managers.
     let (steam_apps, pkg_apps): (Vec<App>, Vec<App>) = apps.into_iter().partition(|a| {
         a.winget_id.is_none() && a.choco_id.is_none() && a.steam_app_id.is_some()
     });
@@ -132,7 +132,7 @@ async fn reinstall(app: tauri::AppHandle, apps: Vec<App>, dry_run: bool) -> Resu
         }
     }
 
-    // — Steam — по одній, чекаючи прийняття клієнтом —
+    // — Steam — one by one, waiting for the client to accept —
     for item in &steam_apps {
         if ctrl.cancel.load(Ordering::SeqCst) {
             return Ok(());
@@ -170,8 +170,8 @@ async fn reinstall(app: tauri::AppHandle, apps: Vec<App>, dry_run: bool) -> Resu
     Ok(())
 }
 
-/// Чекати, поки Steam прийме встановлення (зʼявиться appmanifest), або поки
-/// користувач пропустить/скасує, або таймаут.
+/// Wait until Steam accepts the install (the appmanifest appears), or the user
+/// skips/cancels, or it times out.
 async fn wait_steam_accept(ctrl: &InstallControl, appid: &str, timeout: std::time::Duration) -> Wait {
     let start = std::time::Instant::now();
     loop {
@@ -195,7 +195,7 @@ fn first_phx<I: IntoIterator<Item = String>>(args: I) -> Option<String> {
     args.into_iter().find(|a| a.to_lowercase().ends_with(".phx"))
 }
 
-/// Чи показувати першо-запускове вікно про асоціацію `.phx`.
+/// Whether to show the first-run prompt about the `.phx` association.
 #[tauri::command]
 fn assoc_should_prompt() -> bool {
     #[cfg(windows)]
@@ -208,7 +208,7 @@ fn assoc_should_prompt() -> bool {
     }
 }
 
-/// Зареєструвати `.phx` → Phoenix (HKCU, без адмінки).
+/// Register `.phx` → Phoenix (HKCU, no admin).
 #[tauri::command]
 fn assoc_associate() -> Result<(), String> {
     #[cfg(windows)]
@@ -221,7 +221,7 @@ fn assoc_associate() -> Result<(), String> {
     }
 }
 
-/// Користувач відмовився — більше не питати.
+/// The user declined — don't ask again.
 #[tauri::command]
 fn assoc_skip() -> Result<(), String> {
     #[cfg(windows)]
@@ -238,10 +238,10 @@ fn assoc_skip() -> Result<(), String> {
 pub fn run() {
     tauri::Builder::default()
         .manage(Arc::new(InstallControl::default()))
-        // має бути ПЕРШИМ плагіном: ловить повторні запуски
+        // must be the FIRST plugin: catches repeated launches
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            // другий запуск (дабл-клік по .phx при відкритому вікні):
-            // піднімаємо наявне вікно і передаємо файл у фронт
+            // second launch (double-click on .phx while a window is open):
+            // raise the existing window and pass the file to the frontend
             if let Some(win) = app.get_webview_window("main") {
                 let _ = win.set_focus();
             }

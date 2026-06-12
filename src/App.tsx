@@ -191,7 +191,7 @@ function App() {
         });
       }
     } catch (e) {
-      // якщо вводили пароль — лишаємо модалку відкритою з помилкою
+      // if a password was entered, keep the modal open with the error
       if (password !== undefined) {
         setPwPrompt((prev) => (prev ? { ...prev, error: String(e) } : prev));
       } else {
@@ -277,7 +277,7 @@ function App() {
     [apps],
   );
 
-  // drag-n-drop файлу .phx на вікно
+  // drag-and-drop a .phx file onto the window
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     getCurrentWebview()
@@ -298,12 +298,12 @@ function App() {
     return () => unlisten?.();
   }, []);
 
-  // першо-запускове вікно про асоціацію .phx
+  // first-run prompt about the .phx association
   useEffect(() => {
     invoke<boolean>("assoc_should_prompt").then(setAskAssoc);
   }, []);
 
-  // запуск через файл (.phx) — холодний старт + повторний запуск
+  // launched via file (.phx) — cold start + repeated launch
   useEffect(() => {
     invoke<string | null>("get_launch_file").then((p) => {
       if (p) loadFromPath(p);
@@ -838,7 +838,7 @@ function EmptyState({
   );
 }
 
-/* — icons (inline, без залежностей) — */
+/* — icons (inline, no dependencies) — */
 
 function RefreshIcon() {
   return (

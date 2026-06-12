@@ -1,17 +1,17 @@
-//! Дедуп/мердж сирих записів у машинно-незалежні [`App`].
+//! Deduplicate/merge raw records into machine-independent [`App`]s.
 //!
-//! Одна й та сама програма часто трапляється в кількох джерелах: у реєстрі
-//! (гарна назва), у winget (портативний id), у choco. Тут ми їх зводимо в один
-//! запис, поєднуючи дружню назву з реєстру з id-шниками для перевстановлення.
+//! The same program often appears in several sources: registry (nice name),
+//! winget (portable id), choco. Here we fold them into one record, combining
+//! the friendly registry name with the ids used for reinstalling.
 //!
-//! Матчинг евристичний (назва ≠ id), тож можливі пропуски — це очікувано на v1.
-//! Реєстр обробляється першим (він іде першим у [`ScannerRegistry`]), тому його
-//! дружні назви стають «якорем», а winget/choco лише збагачують запис.
+//! Matching is heuristic (name ≠ id), so misses are possible — expected in v1.
+//! The registry is processed first (it's first in [`ScannerRegistry`]), so its
+//! friendly names become the "anchor" while winget/choco only enrich the record.
 
 use crate::core::model::{App, RawApp, Source};
 use std::collections::HashMap;
 
-/// Звести сирі записи в унікальні програми.
+/// Fold raw records into unique programs.
 pub fn merge(raws: Vec<RawApp>) -> Vec<App> {
     let mut apps: Vec<App> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
@@ -19,7 +19,7 @@ pub fn merge(raws: Vec<RawApp>) -> Vec<App> {
     for raw in raws {
         let keys = match_keys(&raw);
 
-        // знайти вже наявний запис за будь-яким зі співпадних ключів
+        // find an existing record by any of the matching keys
         let idx = match keys.iter().find_map(|k| index.get(k).copied()) {
             Some(i) => i,
             None => {
@@ -37,7 +37,7 @@ pub fn merge(raws: Vec<RawApp>) -> Vec<App> {
             }
         };
 
-        // прив'язати всі ключі цього запису до знайденого індексу
+        // bind all keys of this record to the found index
         for k in keys {
             index.entry(k).or_insert(idx);
         }
@@ -48,7 +48,7 @@ pub fn merge(raws: Vec<RawApp>) -> Vec<App> {
     apps
 }
 
-/// Долити дані сирого запису в зведений.
+/// Pour a raw record's data into the merged one.
 fn enrich(app: &mut App, raw: RawApp) {
     if !app.sources.contains(&raw.source) {
         app.sources.push(raw.source);
@@ -65,15 +65,15 @@ fn enrich(app: &mut App, raw: RawApp) {
     if app.version.is_none() {
         app.version = raw.version;
     }
-    // надати перевагу людській назві над id-подібною ("Docker.DockerDesktop")
+    // prefer a human name over an id-like one ("Docker.DockerDesktop")
     if is_id_like(&app.name) && !is_id_like(&raw.name) {
         app.name = raw.name;
     }
-    // системним вважаємо запис, якщо хоч одне джерело так позначило
+    // treat the record as system if any source flagged it so
     app.is_system_component = app.is_system_component || raw.is_system_component;
 }
 
-/// Ключі, за якими цей сирий запис може зматчитись з іншими джерелами.
+/// Keys this raw record can match other sources by.
 fn match_keys(raw: &RawApp) -> Vec<String> {
     let mut keys = Vec::new();
     let mut push = |k: String| {
@@ -84,7 +84,7 @@ fn match_keys(raw: &RawApp) -> Vec<String> {
 
     push(normalize(&raw.name));
 
-    // winget id "Publisher.Product" → додатковий ключ із останньої секції
+    // winget id "Publisher.Product" → extra key from the last segment
     if raw.source == Source::Winget {
         if let Some(id) = &raw.source_id {
             if let Some(last) = id.rsplit('.').next() {
@@ -96,7 +96,7 @@ fn match_keys(raw: &RawApp) -> Vec<String> {
     keys
 }
 
-/// Лишити лише букви/цифри, привести до нижнього регістру.
+/// Keep only letters/digits, lowercased.
 fn normalize(s: &str) -> String {
     s.chars()
         .filter(|c| c.is_alphanumeric())
@@ -104,7 +104,7 @@ fn normalize(s: &str) -> String {
         .collect()
 }
 
-/// Схоже на winget id ("Docker.DockerDesktop"), а не на людську назву.
+/// Looks like a winget id ("Docker.DockerDesktop") rather than a human name.
 fn is_id_like(name: &str) -> bool {
     name.contains('.') && !name.contains(' ')
 }
@@ -132,9 +132,9 @@ mod tests {
             raw("Git.Git", Source::Winget, Some("Git.Git"), false),
             raw("git", Source::Choco, Some("git"), false),
         ]);
-        assert_eq!(merged.len(), 1, "Git з 3 джерел має злитись в один запис");
+        assert_eq!(merged.len(), 1, "Git from 3 sources should merge into one record");
         let a = &merged[0];
-        assert_eq!(a.name, "Git"); // дружня назва з реєстру
+        assert_eq!(a.name, "Git"); // friendly name from the registry
         assert_eq!(a.winget_id.as_deref(), Some("Git.Git"));
         assert_eq!(a.choco_id.as_deref(), Some("git"));
         assert_eq!(a.sources.len(), 3);
@@ -162,12 +162,12 @@ mod tests {
 
     #[test]
     fn system_flag_is_sticky() {
-        // у реєстрі — системний, у winget — ні; має лишитись системним
+        // system in the registry, not in winget; must stay system
         let merged = merge(vec![
             raw("Microsoft Visual C++ 2015 Redistributable", Source::Registry, None, true),
             raw("Microsoft.VCRedist.2015.x64", Source::Winget, Some("Microsoft.VCRedist.2015.x64"), false),
         ]);
-        // ці двоє можуть і не зматчитись (різні назви) — перевіряємо лише флаг реєстрового
+        // these two may not match (different names) — check only the registry record's flag
         let reg = merged.iter().find(|a| a.name.contains("Visual C++")).unwrap();
         assert!(reg.is_system_component);
     }

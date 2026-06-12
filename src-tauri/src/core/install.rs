@@ -1,26 +1,25 @@
-//! Перевстановлення програм — диспетчер за джерелом.
+//! Program reinstall — dispatch by source.
 //!
-//! Кожна прога ставиться «своїм» способом:
+//! Each program is installed "its own way":
 //! - winget → `winget install --id <id> -e --silent ...`
 //! - choco  → `choco install <id> -y`
-//! - (надалі) Steam → відкрити `steam://install/<appid>`, Epic, GOG …
+//! - Steam  → open `steam://install/<appid>` (later: Epic, GOG …)
 //!
-//! Прога без жодного портативного id (лише в реєстрі, напр. Telegram чи
-//! Steam-гра поки що) автоматично не ставиться — повертаємо `None`, а UI
-//! позначає її як пропущену.
+//! A program with no portable id (registry-only, e.g. Telegram) can't be
+//! installed automatically — we return `None`, and the UI marks it as skipped.
 
 use crate::core::model::App;
 
-/// Спосіб встановлення конкретної програми.
+/// Install method for a specific program.
 pub enum Method {
     Winget(String),
     Choco(String),
-    /// Steam-гра за AppID → `steam://install/<id>` (ставить клієнт Steam).
+    /// Steam game by AppID → `steam://install/<id>` (the Steam client installs it).
     Steam(String),
 }
 
 impl Method {
-    /// Обрати спосіб: пріоритет winget (точні id) → choco → Steam.
+    /// Pick the method: winget (exact ids) → choco → Steam.
     pub fn for_app(app: &App) -> Option<Method> {
         if let Some(id) = &app.winget_id {
             return Some(Method::Winget(id.clone()));
@@ -34,7 +33,7 @@ impl Method {
         None
     }
 
-    /// Текст команди — для прев'ю та пробного запуску.
+    /// Command text — for preview and dry-run.
     pub fn preview(&self) -> String {
         match self {
             Method::Winget(id) => format!(
@@ -45,12 +44,12 @@ impl Method {
         }
     }
 
-    /// Реально запустити встановлення.
+    /// Actually run the install.
     pub async fn run(&self) -> Result<(), String> {
-        // Steam: відкриваємо протокол — клієнт сам ставить гру в чергу.
+        // Steam: open the protocol — the client queues the download itself.
         if let Method::Steam(id) = self {
             return open::that(format!("steam://install/{id}"))
-                .map_err(|e| format!("не вдалося відкрити Steam: {e}"));
+                .map_err(|e| format!("failed to open Steam: {e}"));
         }
 
         let (prog, args): (&str, Vec<&str>) = match self {
@@ -67,14 +66,14 @@ impl Method {
                 ],
             ),
             Method::Choco(id) => ("choco", vec!["install", id, "-y"]),
-            Method::Steam(_) => unreachable!("Steam оброблено вище"),
+            Method::Steam(_) => unreachable!("Steam handled above"),
         };
 
         let out = tokio::process::Command::new(prog)
             .args(&args)
             .output()
             .await
-            .map_err(|e| format!("не вдалося запустити {prog}: {e}"))?;
+            .map_err(|e| format!("failed to launch {prog}: {e}"))?;
 
         if out.status.success() {
             return Ok(());
@@ -87,11 +86,11 @@ impl Method {
         } else {
             stdout
         };
-        Err(format!("код {:?}: {}", out.status.code(), tail(&msg, 300)))
+        Err(format!("code {:?}: {}", out.status.code(), tail(&msg, 300)))
     }
 }
 
-/// Останні `n` символів (обрізаємо довгий вивід інсталятора).
+/// Last `n` characters (trims long installer output).
 fn tail(s: &str, n: usize) -> String {
     let t = s.trim();
     let count = t.chars().count();

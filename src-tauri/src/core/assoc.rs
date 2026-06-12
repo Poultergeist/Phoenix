@@ -1,10 +1,10 @@
-//! Реєстрація асоціації `.phx` → Phoenix у поточного користувача.
+//! Registering the `.phx` → Phoenix association for the current user.
 //!
-//! Пишемо в `HKEY_CURRENT_USER\Software\Classes` — **без прав адміністратора**.
-//! Шлях до exe беремо актуальний (`current_exe`), тож після переміщення
-//! портативного exe асоціація само-лікується при повторній реєстрації.
+//! Writes to `HKEY_CURRENT_USER\Software\Classes` — **no admin rights needed**.
+//! The exe path is taken live (`current_exe`), so after a portable exe is moved
+//! the association self-heals on the next registration.
 //!
-//! Лише Windows.
+//! Windows only.
 
 use anyhow::Context;
 use winreg::enums::*;
@@ -15,7 +15,7 @@ const PROGID: &str = "Phoenix.Plan";
 const FLAG_PATH: &str = r"Software\Phoenix";
 const FLAG_NAME: &str = "AssocPrompted";
 
-/// Чи варто показувати першо-запускове вікно (ще не питали).
+/// Whether to show the first-run prompt (not asked yet).
 pub fn should_prompt() -> bool {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     match hkcu.open_subkey(FLAG_PATH) {
@@ -24,7 +24,7 @@ pub fn should_prompt() -> bool {
     }
 }
 
-/// Позначити, що питання вже ставили (щоб не показувати вдруге).
+/// Mark that the prompt was already shown (so it isn't shown again).
 pub fn mark_prompted() -> anyhow::Result<()> {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let (k, _) = hkcu.create_subkey(FLAG_PATH)?;
@@ -32,7 +32,7 @@ pub fn mark_prompted() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Чи вже асоційовано `.phx` саме з нашим ProgId.
+/// Whether `.phx` is already associated with our ProgId.
 pub fn is_associated() -> bool {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     hkcu.open_subkey(format!(r"Software\Classes\{EXT}"))
@@ -41,10 +41,10 @@ pub fn is_associated() -> bool {
         .unwrap_or(false)
 }
 
-/// Зареєструвати `.phx` → Phoenix для поточного користувача.
+/// Register `.phx` → Phoenix for the current user.
 pub fn associate() -> anyhow::Result<()> {
     let exe = std::env::current_exe()
-        .context("не вдалося визначити шлях до exe")?
+        .context("could not determine exe path")?
         .to_string_lossy()
         .to_string();
 
@@ -54,15 +54,15 @@ pub fn associate() -> anyhow::Result<()> {
     let (ext_key, _) = hkcu.create_subkey(format!(r"Software\Classes\{EXT}"))?;
     ext_key.set_value("", &PROGID)?;
 
-    // ProgId + назва
+    // ProgId + display name
     let (prog, _) = hkcu.create_subkey(format!(r"Software\Classes\{PROGID}"))?;
     prog.set_value("", &"Phoenix plan")?;
 
-    // іконка файлу = іконка exe
+    // file icon = exe icon
     let (icon, _) = hkcu.create_subkey(format!(r"Software\Classes\{PROGID}\DefaultIcon"))?;
     icon.set_value("", &format!("{exe},0"))?;
 
-    // команда відкриття: phoenix.exe "шлях-до-файлу"
+    // open command: phoenix.exe "path-to-file"
     let (cmd, _) =
         hkcu.create_subkey(format!(r"Software\Classes\{PROGID}\shell\open\command"))?;
     cmd.set_value("", &format!("\"{exe}\" \"%1\""))?;
@@ -72,7 +72,7 @@ pub fn associate() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Сказати Explorer перечитати асоціації (оновити іконку/«відкрити за допомогою»).
+/// Tell Explorer to re-read associations (refresh icon / "open with").
 fn notify_shell() {
     use windows_sys::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
     unsafe {

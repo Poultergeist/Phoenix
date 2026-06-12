@@ -1,11 +1,11 @@
-//! Скрапер Chocolatey.
+//! Chocolatey scanner.
 //!
-//! `choco list --limit-output` дає по рядку `id|version` без шапки/підвалу.
-//! choco 2.x за замовчуванням показує локально встановлені пакети.
+//! `choco list --limit-output` yields one `id|version` line each, without
+//! header/footer. choco 2.x lists locally installed packages by default.
 //!
-//! Серед них чимало інфраструктури/рантаймів (сам `chocolatey`, `*.extension`,
-//! `KB*`-апдейти, `vcredist*`), які позначаємо як системні компоненти —
-//! фільтрувати чи ні вирішує користувач у UI.
+//! Many of them are infrastructure/runtimes (`chocolatey` itself, `*.extension`,
+//! `KB*` updates, `vcredist*`) which we flag as system components — whether to
+//! filter is decided by the user in the UI.
 
 use crate::core::model::{RawApp, Source};
 use crate::core::scanners::winget::tool_exists;
@@ -36,7 +36,7 @@ impl Scanner for ChocoScanner {
 
         let stdout = String::from_utf8_lossy(&output.stdout);
         if stdout.trim().is_empty() && !output.status.success() {
-            anyhow::bail!("choco list завершився помилкою (code {:?})", output.status.code());
+            anyhow::bail!("choco list failed (code {:?})", output.status.code());
         }
 
         let apps = stdout.lines().filter_map(parse_line).collect();
@@ -63,7 +63,7 @@ fn parse_line(line: &str) -> Option<RawApp> {
     })
 }
 
-/// Евристика «це інфраструктура/рантайм choco, а не прикладна програма».
+/// Heuristic for "this is choco infrastructure/runtime, not a user app".
 fn is_choco_noise(id: &str) -> bool {
     let l = id.to_ascii_lowercase();
     if l == "chocolatey" || l == "visualstudio-installer" {
@@ -75,7 +75,7 @@ fn is_choco_noise(id: &str) -> bool {
     if l.starts_with("vcredist") || l.starts_with("dotnetfx") {
         return true;
     }
-    // KB-оновлення Windows: "kb" + лише цифри.
+    // Windows KB updates: "kb" + digits only.
     if let Some(rest) = l.strip_prefix("kb") {
         if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) {
             return true;
@@ -88,17 +88,17 @@ fn is_choco_noise(id: &str) -> bool {
 mod tests {
     use super::*;
 
-    /// Запуск: `cargo test scans_choco_list -- --nocapture`.
+    /// Run: `cargo test scans_choco_list -- --nocapture`.
     #[tokio::test]
     async fn scans_choco_list() {
         let s = ChocoScanner;
         if !s.is_available().await {
-            eprintln!("choco недоступний — тест пропущено");
+            eprintln!("choco unavailable — test skipped");
             return;
         }
         let apps = s.scan().await.expect("choco scan should succeed");
         let user = apps.iter().filter(|a| !a.is_system_component).count();
-        println!("\n== choco: {} пакетів ({user} прикладних) ==", apps.len());
+        println!("\n== choco: {} packages ({user} user-facing) ==", apps.len());
         for a in &apps {
             println!(
                 "- {} {} {}",
@@ -107,6 +107,6 @@ mod tests {
                 if a.is_system_component { "[sys]" } else { "" }
             );
         }
-        assert!(!apps.is_empty(), "очікували хоча б один choco-пакет");
+        assert!(!apps.is_empty(), "expected at least one choco package");
     }
 }

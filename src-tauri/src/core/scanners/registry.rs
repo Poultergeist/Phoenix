@@ -1,13 +1,13 @@
-//! Скрапер гілок `...\Uninstall` у реєстрі Windows.
+//! Scanner for the Windows registry `...\Uninstall` keys.
 //!
-//! Покриває класичний desktop-софт (MSI та більшість інсталяторів). Читає три
-//! місця:
-//! - `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall` (64-біт)
-//! - `HKLM\SOFTWARE\WOW6432Node\...\Uninstall` (32-біт на 64-біт ОС)
-//! - `HKCU\...\Uninstall` (встановлене для поточного користувача)
+//! Covers classic desktop software (MSI and most installers). Reads three
+//! locations:
+//! - `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall` (64-bit)
+//! - `HKLM\SOFTWARE\WOW6432Node\...\Uninstall` (32-bit on a 64-bit OS)
+//! - `HKCU\...\Uninstall` (installed for the current user)
 //!
-//! Читання синхронне (winreg), тому загорнуте у `spawn_blocking`, щоб не
-//! блокувати async-рантайм.
+//! Reading is synchronous (winreg), so it is wrapped in `spawn_blocking` to
+//! avoid blocking the async runtime.
 
 use crate::core::model::{RawApp, Source};
 use crate::core::scanners::Scanner;
@@ -50,7 +50,7 @@ fn scan_blocking() -> anyhow::Result<Vec<RawApp>> {
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
 
-    // (root, підшлях) для кожної з трьох локацій
+    // (root, subpath) for each of the three locations
     let roots: [(&RegKey, &str); 3] = [
         (&hklm, UNINSTALL),
         (&hklm, UNINSTALL_WOW),
@@ -58,7 +58,7 @@ fn scan_blocking() -> anyhow::Result<Vec<RawApp>> {
     ];
 
     for (root, path) in roots {
-        // Локація може бути відсутня (напр. немає WOW6432Node) — це не помилка.
+        // A location may be missing (e.g. no WOW6432Node) — that is not an error.
         let Ok(uninstall) = root.open_subkey(path) else {
             continue;
         };
@@ -75,7 +75,7 @@ fn scan_blocking() -> anyhow::Result<Vec<RawApp>> {
     Ok(apps)
 }
 
-/// На не-Windows платформах скрапер просто не дає записів (для крос-компіляції/CI).
+/// On non-Windows platforms the scanner yields nothing (for cross-compile/CI).
 #[cfg(not(windows))]
 fn scan_blocking() -> anyhow::Result<Vec<RawApp>> {
     Ok(Vec::new())
@@ -83,7 +83,7 @@ fn scan_blocking() -> anyhow::Result<Vec<RawApp>> {
 
 #[cfg(windows)]
 fn parse_entry(entry: &RegKey, entry_name: &str) -> Option<RawApp> {
-    // Без DisplayName запис не показуємо — це або сміття, або службовий ключ.
+    // No DisplayName → don't show it: either junk or a service key.
     let name: String = entry.get_value("DisplayName").ok()?;
     let name = name.trim().to_string();
     if name.is_empty() {
@@ -102,31 +102,31 @@ fn parse_entry(entry: &RegKey, entry_name: &str) -> Option<RawApp> {
         version,
         publisher,
         source: Source::Registry,
-        // Ключ реєстру часто == ProductCode (GUID) для MSI; беремо як source_id.
+        // The registry key is often the ProductCode (GUID) for MSI; use it as source_id.
         source_id: Some(entry_name.to_string()),
         install_location,
         is_system_component: is_system_component(entry),
     })
 }
 
-/// Евристика «це системний компонент / оновлення, а не юзерська прога».
+/// Heuristic for "this is a system component / update, not a user app".
 ///
-/// Такі записи (VC++ Redist, оновлення безпеки, дочірні патчі) ми не хочемо
-/// перевстановлювати окремо — їх підтягнуть самі програми або сама ОС.
+/// Such entries (VC++ Redist, security updates, child patches) should not be
+/// reinstalled separately — apps or the OS itself pull them in.
 #[cfg(windows)]
 fn is_system_component(entry: &RegKey) -> bool {
-    // SystemComponent = 1 → прихований системний запис.
+    // SystemComponent = 1 → hidden system entry.
     if entry.get_value::<u32, _>("SystemComponent").unwrap_or(0) == 1 {
         return true;
     }
-    // ReleaseType = "Update"/"Security Update"/"Hotfix" → це патч.
+    // ReleaseType = "Update"/"Security Update"/"Hotfix" → it's a patch.
     if let Ok(rt) = entry.get_value::<String, _>("ReleaseType") {
         let rt = rt.to_ascii_lowercase();
         if rt.contains("update") || rt.contains("hotfix") {
             return true;
         }
     }
-    // ParentKeyName/ParentDisplayName → дочірній запис (патч до іншої проги).
+    // ParentKeyName/ParentDisplayName → a child entry (patch for another app).
     if entry.get_value::<String, _>("ParentKeyName").is_ok()
         || entry.get_value::<String, _>("ParentDisplayName").is_ok()
     {
@@ -139,8 +139,8 @@ fn is_system_component(entry: &RegKey) -> bool {
 mod tests {
     use super::*;
 
-    /// Інтеграційний тест проти живого реєстру цієї машини: запускати з
-    /// `cargo test scans_live_registry -- --nocapture`, щоб побачити вибірку.
+    /// Integration test against this machine's live registry: run with
+    /// `cargo test scans_live_registry -- --nocapture` to see a sample.
     #[test]
     fn scans_live_registry() {
         let apps = scan_blocking().expect("registry scan should succeed");

@@ -22,3 +22,11 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Icon source images (the generated set lives in src-tauri/icons)
+Phoenix*.png
+/scripts/
+
+# Mobile icons — desktop-only app
+src-tauri/icons/android/
+src-tauri/icons/ios/

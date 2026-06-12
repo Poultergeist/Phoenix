@@ -1,12 +1,12 @@
-//! Стратегії сканування + їхній реєстр.
+//! Scanning strategies and their registry.
 //!
-//! Кожне джерело програм (реєстр, winget, choco, …) реалізує [`Scanner`].
-//! [`ScannerRegistry`] тримає набір стратегій і запускає їх усі, пропускаючи
-//! недоступні (напр. choco не встановлено) і не падаючи через помилку однієї.
+//! Each program source (registry, winget, choco, …) implements [`Scanner`].
+//! [`ScannerRegistry`] holds a set of strategies and runs them all, skipping
+//! unavailable ones (e.g. choco not installed) and not failing if one errors.
 //!
-//! Поки що реєстрація ручна ([`ScannerRegistry::with_defaults`]). Пізніше можна
-//! перейти на авто-реєстрацію (crate `inventory`/`linkme`), щоб стратегії
-//! додавались без редагування цього списку.
+//! Registration is manual for now ([`ScannerRegistry::with_defaults`]). Later
+//! this can move to auto-registration (the `inventory`/`linkme` crate) so
+//! strategies register without editing this list.
 
 mod registry;
 mod winget;
@@ -22,25 +22,25 @@ pub(crate) use steam::{is_installed as steam_is_installed, manifest_exists as st
 use crate::core::model::{RawApp, Source};
 use async_trait::async_trait;
 
-/// Спільний інтерфейс для всіх джерел інвентаря.
+/// Common interface for all inventory sources.
 ///
-/// Object-safe навмисно (без generic-методів), щоб тримати `Box<dyn Scanner>`.
+/// Intentionally object-safe (no generic methods) so we can hold `Box<dyn Scanner>`.
 #[async_trait]
 pub trait Scanner: Send + Sync {
-    /// Стабільний машинний ідентифікатор стратегії, напр. `"registry"`.
+    /// Stable machine identifier of the strategy, e.g. `"registry"`.
     fn id(&self) -> &'static str;
 
-    /// Яке джерело породжує ця стратегія.
+    /// Which source this strategy produces.
     fn source(&self) -> Source;
 
-    /// Чи доступна стратегія на цій машині (є потрібний інструмент тощо).
+    /// Whether the strategy is available on this machine (required tool present, etc.).
     async fn is_available(&self) -> bool;
 
-    /// Зібрати сирі записи. Помилка тут не валить увесь скан — лише цю стратегію.
+    /// Collect raw records. An error here fails only this strategy, not the whole scan.
     async fn scan(&self) -> anyhow::Result<Vec<RawApp>>;
 }
 
-/// Результат одного скрапера в межах загального скану.
+/// Result of a single scanner within an overall scan.
 #[derive(Debug)]
 pub struct ScanOutcome {
     pub scanner_id: &'static str,
@@ -48,7 +48,7 @@ pub struct ScanOutcome {
     pub result: anyhow::Result<Vec<RawApp>>,
 }
 
-/// Набір зареєстрованих стратегій.
+/// Set of registered strategies.
 pub struct ScannerRegistry {
     scanners: Vec<Box<dyn Scanner>>,
 }
@@ -62,7 +62,7 @@ impl ScannerRegistry {
         self.scanners.push(scanner);
     }
 
-    /// Реєстр зі стандартним набором стратегій.
+    /// Registry with the default set of strategies.
     pub fn with_defaults() -> Self {
         let mut r = Self::new();
         r.register(Box::new(RegistryUninstallScanner));
@@ -72,8 +72,8 @@ impl ScannerRegistry {
         r
     }
 
-    /// Запустити всі доступні стратегії. Недоступні пропускаються, помилки
-    /// окремих стратегій повертаються в їхньому [`ScanOutcome`], а не перериванням.
+    /// Run all available strategies. Unavailable ones are skipped; per-strategy
+    /// errors are returned in their [`ScanOutcome`] rather than aborting.
     pub async fn scan_all(&self) -> Vec<ScanOutcome> {
         let mut outcomes = Vec::with_capacity(self.scanners.len());
         for scanner in &self.scanners {
