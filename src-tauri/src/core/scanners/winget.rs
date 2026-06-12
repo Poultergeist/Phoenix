@@ -1,0 +1,152 @@
+//! Скрапер winget.
+//!
+//! `winget export` дає JSON (schema 2.0) із точними `PackageIdentifier` — це
+//! найкраще джерело **портативних** id для плану перенесення. Експортуються лише
+//! пакети, які winget вміє знайти у своїх джерелах; решту (напр. Telegram з
+//! власного інсталятора) підхопить скрапер реєстру.
+
+use crate::core::model::{RawApp, Source};
+use crate::core::scanners::Scanner;
+use async_trait::async_trait;
+use serde::Deserialize;
+
+pub struct WingetScanner;
+
+#[derive(Deserialize)]
+struct Export {
+    #[serde(rename = "Sources", default)]
+    sources: Vec<ExportSource>,
+}
+
+#[derive(Deserialize)]
+struct ExportSource {
+    #[serde(rename = "Packages", default)]
+    packages: Vec<ExportPkg>,
+}
+
+#[derive(Deserialize)]
+struct ExportPkg {
+    #[serde(rename = "PackageIdentifier")]
+    id: String,
+    #[serde(rename = "Version")]
+    version: Option<String>,
+}
+
+#[async_trait]
+impl Scanner for WingetScanner {
+    fn id(&self) -> &'static str {
+        "winget"
+    }
+
+    fn source(&self) -> Source {
+        Source::Winget
+    }
+
+    async fn is_available(&self) -> bool {
+        tool_exists("winget").await
+    }
+
+    async fn scan(&self) -> anyhow::Result<Vec<RawApp>> {
+        let path =
+            std::env::temp_dir().join(format!("phoenix_winget_{}.json", std::process::id()));
+        let path_str = path.to_string_lossy().to_string();
+
+        let output = tokio::process::Command::new("winget")
+            .args([
+                "export",
+                "-o",
+                &path_str,
+                "--include-versions",
+                "--accept-source-agreements",
+            ])
+            .output()
+            .await?;
+
+        // winget повертає не-нуль навіть коли частина пакетів "not available
+        // from any source" — файл при цьому валідний, тож не падаємо одразу.
+        if !output.status.success() {
+            tracing::warn!(
+                code = ?output.status.code(),
+                "winget export returned non-zero (часто нормально: є пакети поза джерелами)"
+            );
+        }
+
+        let bytes = tokio::fs::read(&path).await.map_err(|e| {
+            anyhow::anyhow!("не вдалося прочитати експорт winget ({path_str}): {e}")
+        })?;
+        let _ = tokio::fs::remove_file(&path).await; // прибрати тимчасовий файл
+
+        let text = strip_bom(&bytes);
+        let export: Export = serde_json::from_str(text)?;
+
+        let apps = export
+            .sources
+            .into_iter()
+            .flat_map(|s| s.packages)
+            .map(|pkg| RawApp {
+                name: pkg.id.clone(),
+                version: normalize_version(pkg.version),
+                publisher: None,
+                source: Source::Winget,
+                source_id: Some(pkg.id),
+                install_location: None,
+                is_system_component: false,
+            })
+            .collect();
+
+        Ok(apps)
+    }
+}
+
+/// winget пише "Unknown" замість версії, коли її не вдалось визначити.
+fn normalize_version(v: Option<String>) -> Option<String> {
+    v.filter(|s| !s.trim().is_empty() && !s.eq_ignore_ascii_case("unknown"))
+}
+
+fn strip_bom(bytes: &[u8]) -> &str {
+    let s = std::str::from_utf8(bytes).unwrap_or("");
+    s.strip_prefix('\u{feff}').unwrap_or(s)
+}
+
+/// Чи є виконуваний файл у PATH (через `where` на Windows).
+pub(crate) async fn tool_exists(name: &str) -> bool {
+    #[cfg(windows)]
+    {
+        tokio::process::Command::new("where")
+            .arg(name)
+            .output()
+            .await
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = name;
+        false
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    /// Запуск: `cargo test scans_winget_export -- --nocapture`.
+    #[tokio::test]
+    async fn scans_winget_export() {
+        let s = WingetScanner;
+        if !s.is_available().await {
+            eprintln!("winget недоступний — тест пропущено");
+            return;
+        }
+        let apps = s.scan().await.expect("winget scan should succeed");
+        println!("\n== winget: {} пакетів ==", apps.len());
+        for a in apps.iter().take(15) {
+            println!(
+                "- {} {}",
+                a.source_id.as_deref().unwrap_or("?"),
+                a.version.as_deref().unwrap_or("(версія невідома)")
+            );
+        }
+        assert!(!apps.is_empty(), "очікували хоча б один winget-пакет");
+    }
+}
